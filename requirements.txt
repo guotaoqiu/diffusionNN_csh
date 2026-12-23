@@ -1,0 +1,10 @@
+# Python 3.11 or newer. The diffusion code (cshdiff, tools, tests) was run with
+#   torch 2.3.0 and e3nn 0.5.1 (CPU), and torch 2.12.0 and e3nn 0.6.0 (CUDA)
+#   numpy 1.26, scipy 1.15, ase 3.22
+# MACE goes into an environment of its own (mace-torch pins another e3nn): see the README.
+numpy
+scipy
+torch
+e3nn>=0.5
+ase
+pytest
