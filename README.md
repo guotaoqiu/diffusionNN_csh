@@ -60,6 +60,7 @@ method in more detail than this README.
 | Hydrogen by rule, layer distance, minerals | `protonate.py`, `set_spacing.py`, `minerals.py` | run; covered by tests |
 | Relaxation and MD with a DeePMD model in LAMMPS | `lmp_relax.py`, `md_gr.py`, `lmp_eval.py`, `eval_models.py` | run on a CPU cluster with the published CSH-MLP model |
 | MD with a MACE foundation model | `mace_md.py` | run on one RTX 4090 with MACE-MH-1 at 300 K (two runs of 20 ps, 1,664 atoms) |
+| MACE in an ASE script of your own | example at the start of section 6 | the two calculator calls are those of `mace_md.py`; the rest was run with stand-in calculators only |
 | Heating and cooling schedule | `anneal_md.sh` | tested with a Lennard-Jones stand-in only; not run with MACE |
 | DFT frames to MACE files, error table | `make_extxyz.py`, `compare_extxyz.py` | covered by tests; the converter was also run on a part of the public C-S-H set |
 | Fine-tuning of a MACE foundation model | `finetune_mace.sh` | **not run yet**; written from the documentation and source of mace-torch 0.3.17; only the command line is tested |
@@ -342,6 +343,64 @@ python tools/set_spacing.py runs/spacing --distance 11.0 A.vasp
 All commands of this section run in environment B. MACE-MH-1 is the foundation model that the MACE
 documentation currently recommends as default. Its file is downloaded at the first use. It is distributed
 under the Academic Software Licence (section 10).
+
+**MACE is run through ASE here.** The model is loaded as an ASE calculator (`mace.calculators.mace_mp`,
+for a foundation model or for a model file), the D3 correction is the ASE calculator of torch-dftd, and
+structures are read, relaxed and written with ASE. Only the time integration of the MD is a loop of its
+own in `mace_md.py` (section 6.1), not one of the MD classes of ASE: it holds the Langevin thermostat,
+the scaling of the three cell lengths and the restart files. LAMMPS is not involved. MACE can also be run
+in LAMMPS, see [MACE in LAMMPS](https://mace-docs.readthedocs.io/en/latest/guide/lammps.html) and
+[MACE in LAMMPS with ML-IAP](https://mace-docs.readthedocs.io/en/latest/guide/lammps_mliap.html) in the
+MACE documentation. We have not used that route.
+
+The same potential in an ASE script of your own, with the optimiser and the thermostat of ASE:
+
+```python
+import torch
+from ase import units
+from ase.calculators.mixing import SumCalculator
+from ase.io import read, write
+from ase.md.langevin import Langevin
+from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
+from ase.optimize import LBFGS
+from mace.calculators import mace_mp
+from torch_dftd.torch_dftd3_calculator import TorchDFTD3Calculator
+
+atoms = read("start.extxyz")                 # any periodic structure that ASE reads
+
+# the potential: MACE-MH-1 with its PBE head, plus D3(BJ) for PBE
+mace = mace_mp(model="mh-1", head="omat_pbe", default_dtype="float64", device="cuda")
+d3 = TorchDFTD3Calculator(device="cuda", damping="bj", xc="pbe", cutoff=40.0 * units.Bohr,
+                          dtype=torch.float64)
+atoms.calc = SumCalculator([mace, d3])
+
+# one evaluation
+print("energy (eV):", atoms.get_potential_energy())
+print("largest force component (eV/A):", abs(atoms.get_forces()).max())
+print("stress (eV/A^3, tension positive):", atoms.get_stress(voigt=False))
+
+# relaxation of the positions in a fixed cell
+LBFGS(atoms, logfile="relax.log").run(fmax=0.05, steps=200)
+write("relaxed.extxyz", atoms)
+
+# MD in a fixed cell at 300 K with the Langevin thermostat of ASE: 2000 steps of 0.5 fs
+MaxwellBoltzmannDistribution(atoms, temperature_K=300)
+md = Langevin(atoms, 0.5 * units.fs, temperature_K=300, friction=0.01 / units.fs)
+md.attach(lambda: write("md.extxyz", atoms, append=True), interval=100)
+md.run(2000)
+```
+
+- The two calculator lines are the calls that `mace_md.py` makes, and those ran on a cluster. The rest of
+  this example was run with stand-in calculators only (ASE 3.22).
+- A model with several heads needs `head`. Without it MACE looks for a head called `Default` and stops if
+  there is none. A wrong name only gives a warning, and the last head of the model is used.
+- `default_dtype="float64"` is the safe choice for a relaxation. For MD, `float32` is much faster (table
+  in section 6.1), and `enable_cueq=True` in `mace_mp` switches on the cuEquivariance kernels.
+- For a model file, give its path as `model`. Leave `d3` out and set `atoms.calc = mace` if the DFT data
+  of the model already contain a dispersion correction (section 6.3).
+- `mace_mp(..., dispersion=True)` returns such a sum by itself. We have not used that form.
+- The MACE documentation has an ASE example of its own:
+  <https://mace-docs.readthedocs.io/en/latest/guide/ase.html>.
 
 ### 6.1 Molecular dynamics with a foundation model
 
