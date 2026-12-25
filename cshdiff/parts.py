@@ -7,10 +7,20 @@ layer is the part that is known; the rest is what differs from sample to sample.
 
 The rule uses the bond cut-offs of the Q analysis and nothing else. Three sets define each other:
 - a sheet O belongs to a paired tetrahedron and has two or more layer Ca (three in the tobermorite minerals),
-- a paired tetrahedron has two or more sheet O (it lies on the sheet with an edge; a bridging one has none),
+- a paired tetrahedron has one or more sheet O (it lies on the sheet with an edge, so two in the tobermorite
+  minerals; in relaxed C-S-H structures some are left with one; a bridging one has none),
 - a layer Ca has four or more sheet O (six in the minerals; a Ca between the layers has none).
 They are found in turns, starting with every tetrahedron as paired and every Ca as layer Ca. A structure without
-such a sheet (portlandite, jennite) ends with nothing in the main layer.
+such a sheet (portlandite, quartz) ends with nothing in the main layer.
+
+The three numbers are RULE. Asking a paired tetrahedron for two sheet O (2 2 4) gives the same layers in 14 A
+tobermorite, but in relaxed C-S-H structures it drops distorted paired tetrahedra and, with them, whole layers:
+on the 1,886 relaxed structures of the public C-S-H set it finds no main layer in 29, and in 1,212 as many layer
+Ca as paired tetrahedra with every paired tetrahedron having one paired partner, against none and 1,841 for 2 1 4.
+The price of 2 1 4 is jennite: its tetrahedra touch a Ca-O sheet with one O each, so all of them count as paired
+and a part of the structure is marked that is no tobermorite layer (2 2 4 finds nothing there). The two counts
+above tell: in jennite no paired tetrahedron has exactly one paired partner. train_denoiser.py --layer-stats
+prints them for every set.
 """
 import numpy as np
 import torch
@@ -19,7 +29,7 @@ from .connectivity import R0
 from .geometry import pair_distances, pair_index
 from .heavy import HEAVY
 
-RULE = (2, 2, 4)      # layer Ca of a sheet O, sheet O of a paired tetrahedron, sheet O of a layer Ca: the fewest
+RULE = (2, 1, 4)      # layer Ca of a sheet O, sheet O of a paired tetrahedron, sheet O of a layer Ca: the fewest
 
 
 def layer_parts(species, x, cell, rule=RULE, turns=30):

@@ -31,7 +31,7 @@ def mineral(text, seed=0):
     return torch.tensor([HEAVY.index(s) for s in res["symbols"]]), torch.tensor(res["pos"]), torch.tensor(res["cell"])
 
 
-def test_main_layers_of_tobermorite_and_none_in_jennite():
+def test_main_layers_of_tobermorite_and_of_other_structures():
     sp, x, cell = mineral(C.TOBERMORITE_14)
     p = layer_parts(sp, x, cell)
     keep = p["keep"]
@@ -57,11 +57,21 @@ def test_main_layers_of_tobermorite_and_none_in_jennite():
     assert (layer_parts(sp, x + 0.03 * torch.randn(x.shape, generator=g), cell)["keep"] == keep).all()
     # a rule that asks for more sheet O than a layer Ca has finds nothing
     assert int(layer_parts(sp, x, cell, rule=(2, 2, 7))["keep"].sum()) == 0
+    # the stricter rule, two sheet O for a paired tetrahedron, finds the same layers in this mineral
+    assert (layer_parts(sp, x, cell, rule=(2, 2, 4))["keep"] == keep).all()
     # other structures have no such layer
-    for other in (mineral(C.JENNITE), tuple(item(portlandite().repeat((3, 3, 2)))[k] for k in ("species", "x", "cell")),
+    for other in (tuple(item(portlandite().repeat((3, 3, 2)))[k] for k in ("species", "x", "cell")),
                   tuple(item(quartz().repeat((2, 2, 2)))[k] for k in ("species", "x", "cell"))):
         none = layer_parts(*other)
         assert int(none["keep"].sum()) == 0 and none["n_paired"] == 0 and none["n_layer_ca"] == 0
+    # jennite: nothing with the stricter rule; with the default every tetrahedron has one sheet O and counts as paired,
+    # which the counts show: no paired tetrahedron with exactly one partner, fewer layer Ca than paired tetrahedra
+    jen = mineral(C.JENNITE)
+    none = layer_parts(*jen, rule=(2, 2, 4))
+    assert int(none["keep"].sum()) == 0 and none["n_paired"] == 0 and none["n_layer_ca"] == 0
+    j = layer_parts(*jen)
+    assert j["n_paired"] == j["n_t"] and j["hist_t"].tolist() == [0, j["n_t"], 0, 0, 0]
+    assert j["n_partner"] == 0 and 0 < j["n_layer_ca"] < j["n_paired"]
 
 
 def test_noise_levels_per_atom():
@@ -195,7 +205,7 @@ def test_the_tool_with_noise_on_a_part(tmp_path, monkeypatch, capsys):
     said = capsys.readouterr().out
     assert "noise on a part: the atoms of the main layers never get more than 0.12 A" in said and "main layers in the 6 structures" in said
     saved = torch.load(os.path.join(run, "model.pt"), map_location="cpu")
-    assert saved["keep_sigma"] == 0.12 and list(saved["layer_rule"]) == [2, 2, 4]
+    assert saved["keep_sigma"] == 0.12 and list(saved["layer_rule"]) == [2, 1, 4]
     run_tool(monkeypatch, common + ["--resume", "--sample", "1", "--guide", "1", "--sample-steps", "6", "--start-sigma", "0.5", "8"])
     said = capsys.readouterr().out
     assert "never get more than 0.12 A" in said and "all 4 steps done" in said

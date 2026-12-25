@@ -107,10 +107,10 @@ DeePMD-kit (`pair_style deepmd`) and read its output. `eval_models.py` needs the
 python -m pytest -q tests
 ```
 
-The 77 tests take about three minutes on a CPU. Three of them are skipped when there is no GPU and no
+The 78 tests take about three minutes on a CPU. Three of them are skipped when there is no GPU and no
 `diffpy.srreal`. The MACE scripts are tested as far as they work without MACE: data conversion, error
 table, the MD driver with a Lennard-Jones stand-in, and the command lines of the training scripts. The
-tests run with one thread, because two of them compare two trainings number by number and a
+tests run with one thread, because some of them compare two trainings number by number and a
 multi-threaded sum can differ in the last digits from run to run.
 
 ## 4. Data
@@ -185,6 +185,16 @@ tetrahedra, the Ca between the layers and the O that belong to no paired tetrahe
 The model then generates the interlayer on given layers. `--layer-stats` prints what the rule finds in the
 structures of a set and stops, which is worth a look before a training on new structures.
 
+The three numbers of `--layer-rule` are the fewest layer Ca of a sheet O, the fewest sheet O of a paired
+tetrahedron and the fewest sheet O of a layer Ca. `2 1 4` is the default and the rule of our model. The
+stricter `2 2 4` finds the same layers in 14 A tobermorite, but relaxed C-S-H structures have paired
+tetrahedra that are left with one sheet O: on the 1,886 structures of the public set `2 2 4` finds no main
+layer in 29 and passes the two checks that `--layer-stats` prints (as many layer Ca as paired tetrahedra,
+every paired tetrahedron with one paired partner) in 1,212, against all found and 1,841 passed for
+`2 1 4`. Both rules are made for layers of the tobermorite type. In jennite `2 1 4` marks a part of the
+structure that is no such layer (`2 2 4` marks nothing), and the two checks show it. A model file stores
+the rule it was trained with, and everything done with that model uses the stored rule.
+
 Numbers for orientation: the network above has about 240,000 parameters. With 1,697 training structures
 (10 % of the compositions are held out whole), 100,000 steps took 2.4 h on one RTX 4090 and 8 GB of host
 memory were enough.
@@ -207,9 +217,14 @@ or `--job-steps` end one job:
 python tools/train_denoiser.py [the same options as the first time] --steps 100000 --minutes 270 --resume
 ```
 
-Called again and again with the same options, this takes the same steps as one long run (a test checks
-this number by number). `--resume` on an empty folder starts a new training, so one command line serves for
-the first and all later jobs (`jobs/train_nn.slurm`).
+Called again and again with the same options, this takes the same steps as one long run (tests check
+this number by number, for `--job-steps` and for `--minutes`). `--resume` on an empty folder starts a new
+training, so one command line serves for the first and all later jobs (`jobs/train_nn.slurm`).
+
+`--total-minutes` is a different thing: it gives the whole training a time. The learning rate then also
+falls with the time used, where that is ahead of the steps, and the training ends when the time is used up,
+whatever the step count; `--resume` then has nothing left to do. Use it for a training by time (a very
+large `--steps` with `--total-minutes 600`, for example), not to end a job.
 
 ### 5.3 Fine-tuning a trained model on other structures
 
@@ -666,6 +681,13 @@ and time in `mace_finetune.slurm` are a first guess.
   given and the model generates what is between them. Generating all heavy atoms of a structure from
   uniform noise has not given reliable structures with the training set we have, so treat such samples as
   tests of the model.
+- **Cutoff.** The messages of the network have no smooth cutoff: the radial functions go to zero at
+  `--rcut`, but the radial network and the attention weights do not, so the output changes by a small jump
+  when a neighbour crosses the cutoff. We have not measured what this costs in a trained model.
+- **Corrector.** `--corrector` is not adapted to `--keep-layer`: its step is one number for all atoms and is
+  set by the layer atoms, which makes it far too small for the atoms between the layers, and it moves the
+  layer atoms, which the reverse steps leave in place above `--keep-sigma`. Leave it at 0 with such a model.
+  None of our runs on C-S-H structures used the corrector.
 - **Fine-tuning of the diffusion model** is tested only with a small network, and it cannot be resumed
   (section 5.3).
 - **MACE.** We have only run MD at 300 K with MACE-MH-1 as it is. Fine-tuning, training from scratch and

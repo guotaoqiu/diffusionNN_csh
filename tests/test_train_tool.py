@@ -72,6 +72,33 @@ def test_training_stopped_and_continued_equals_one_run(tmp_path, monkeypatch):
     assert len(list(csv.reader(open(os.path.join(b, "train_log.csv"))))) == 5
 
 
+def test_time_limit_of_a_job_does_not_end_the_training(tmp_path, monkeypatch):
+    """--minutes ends one job: the same call with --resume goes on, and the training ends like one that ran through.
+    --total-minutes is the time of the whole training: when it is used up, nothing is left for --resume."""
+    write_cells(str(tmp_path), 12)
+    common = ["--poscar", str(tmp_path / "q*.vasp"), "--hidden", "8x0e+4x1o", "--blocks", "1", "--batch", "2",
+              "--eval-every", "3", "--eval-n", "2", "--steps", "12", "--seed", "3"]
+    a, b, c = str(tmp_path / "a"), str(tmp_path / "b"), str(tmp_path / "c")
+    steps = lambda d: torch.load(os.path.join(d, "model.pt"), map_location="cpu")["step"]
+    run_tool(monkeypatch, common + ["--out", a])                               # one run of 12 steps
+    limit = ["--minutes", "1e-7"]                                              # every step takes longer than this
+    run_tool(monkeypatch, common + ["--out", b, "--resume"] + limit)
+    assert steps(b) == 1
+    run_tool(monkeypatch, common + ["--out", b, "--resume"] + limit)           # the same call again: one more step
+    assert steps(b) == 2
+    run_tool(monkeypatch, common + ["--out", b, "--resume"])                   # without the limit: to the end
+    one, two = (torch.load(os.path.join(d, "model.pt"), map_location="cpu") for d in (a, b))
+    assert one["step"] == two["step"] == 12
+    for part in ("model", "ema"):
+        for k in one[part]:
+            assert torch.allclose(one[part][k], two[part][k], rtol=1e-4, atol=1e-6), (part, k)
+    whole = ["--total-minutes", "1e-7"]
+    run_tool(monkeypatch, common + ["--out", c, "--resume"] + whole)
+    assert steps(c) == 1
+    run_tool(monkeypatch, common + ["--out", c, "--resume"] + whole)           # the time of the training is used up
+    assert steps(c) == 1
+
+
 def test_saved_model_generates_structures(tmp_path, monkeypatch):
     write_cells(str(tmp_path), 8)
     data = ["--poscar", str(tmp_path / "q*.vasp"), "--seed", "3"]

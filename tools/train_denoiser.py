@@ -56,8 +56,10 @@ for the two parts, a structure is restored with the full noise on the other atom
 is given too), and what is generated starts from the layer atoms of the held-out structure, with the other atoms at
 uniform positions. --layer-stats prints what the rule finds in the structures of the set and stops.
 A training can run over several jobs: RUN/model.pt also holds the optimiser and the random numbers, and --resume
-goes on from it in the same schedule (--steps and --total-minutes describe the whole training, --minutes and
---job-steps end one job). Stopped and continued, a training takes the same steps as one that ran through.
+goes on from it in the same schedule (--steps describes the whole training, --minutes and --job-steps end one
+job). Stopped and continued, a training takes the same steps as one that ran through.
+--total-minutes gives the whole training a time as well: the learning rate then falls with the time used where
+that is ahead of the steps, and the training ends when the time is used up, also when it is spread over jobs.
 --device cuda runs the network and the guidance on a GPU; the structures, the noise and the random numbers
 stay on the CPU, so that a training draws the same batches and noise on either, and a model file written
 on one is read on the other.
@@ -349,10 +351,12 @@ def main():
     ap.add_argument("--save-frames", default="", help="write the structures that were read to this file (.npz) and stop")
     ap.add_argument("--load", default="", help="start from this model.pt (with --steps 0: only generate)")
     ap.add_argument("--resume", action="store_true", help="go on from OUT/model.pt if it is there (same options as the first time)")
-    ap.add_argument("--steps", type=int, default=2000, help="steps of the whole training")
+    ap.add_argument("--steps", type=int, default=2000,
+                    help="steps of the whole training (the default is for a quick try; our trainings had 100000)")
     ap.add_argument("--minutes", type=float, default=0.0, help="stop this job after this time (0: no limit)")
     ap.add_argument("--total-minutes", type=float, default=0.0,
-                    help="time of the whole training over all its jobs, for the learning-rate schedule and the end (0: --minutes)")
+                    help="time of the whole training over all its jobs: the learning rate follows it too and the training "
+                         "ends when it is used up (0: no such time, --steps alone counts)")
     ap.add_argument("--job-steps", type=int, default=0, help="stop this job after this many steps (0: no limit)")
     ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the model every this many steps (a multiple of --eval-every)")
     ap.add_argument("--batch", type=int, default=8)
@@ -534,7 +538,7 @@ def main():
                 hit += int((logits.cpu()[m].argmax(1) == it["labels"][m]).sum()); tot += int(m.sum())
         return out, hit / max(tot, 1), free + kept
 
-    total_min = args.total_minutes if args.total_minutes > 0 else args.minutes
+    total_min = args.total_minutes      # --minutes ends a job, not the training
     if args.steps > first and not (resumed and 0 < total_min <= minutes0):
         opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
         gen = torch.Generator().manual_seed(args.seed)
